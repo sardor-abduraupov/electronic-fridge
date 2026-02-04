@@ -2,13 +2,26 @@ import { GoogleGenAI, Type, Schema, FunctionDeclaration, LiveServerMessage, Moda
 import { Category, Recipe } from '../types';
 
 // ===============================
-// DIRECT GEMINI API KEY (FRONTEND)
+// GEMINI API KEY (FROM CLOUDFLARE WORKER SECRET)
 // ===============================
-// NOTE: This key is intentionally embedded for direct browser use.
-// Replace the placeholder string with your real Gemini API key.
-const GEMINI_API_KEY = "AIzaSyBCshXJDXCoRO4x_uq-fcz8go6ae0XA6yE";
+let ai: GoogleGenAI | null = null;
 
-const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+const getAI = async (): Promise<GoogleGenAI> => {
+  if (ai) return ai;
+
+  const res = await fetch("/api/gemini-key");
+  if (!res.ok) {
+    throw new Error("Failed to fetch Gemini API key from worker");
+  }
+
+  const data = await res.json();
+  if (!data.key) {
+    throw new Error("Worker did not return a Gemini API key");
+  }
+
+  ai = new GoogleGenAI({ apiKey: data.key });
+  return ai;
+};
 
 // --- Helper: Clean JSON Markdown ---
 const cleanJson = (text: string) => {
@@ -102,7 +115,7 @@ export const analyzeReceipt = async (imageBase64: string): Promise<ReceiptItem[]
   };
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await (await getAI()).models.generateContent({
       model: 'gemini-3-pro-preview',
       contents: {
         parts: [
@@ -156,7 +169,7 @@ export const parseVoiceInput = async (audioBase64: string, mimeType: string = 'a
   };
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await (await getAI()).models.generateContent({
       model: 'gemini-2.5-flash',
       contents: {
         parts: [
@@ -203,7 +216,7 @@ export const getSmartItemDetails = async (itemName: string): Promise<{ category:
     };
 
     try {
-        const response = await ai.models.generateContent({
+        const response = await (await getAI()).models.generateContent({
             model: 'gemini-2.5-flash',
             contents: `Identify the grocery category for "${itemName}" and provide its English translation for image searching.`,
             config: {
@@ -258,7 +271,7 @@ export const generateRecipeForIngredient = async (ingredientName: string): Promi
     };
 
     try {
-        const response = await ai.models.generateContent({
+        const response = await (await getAI()).models.generateContent({
             model: 'gemini-2.5-flash',
             contents: `Create a popular, delicious recipe that uses the ingredient: "${ingredientName}". 
             The recipe MUST be in Russian.
@@ -307,7 +320,7 @@ export const parseRecipe = async (input: string): Promise<Omit<Recipe, 'id' | 't
         required: ['title', 'ingredients', 'instructions', 'imageKeyword', 'cookingTime']
     };
 
-    const response = await ai.models.generateContent({
+    const response = await (await getAI()).models.generateContent({
         model: 'gemini-2.5-flash',
         contents: `Extract a structured recipe from the following input. If the input is just a name (e.g. "Carbonara"), generate a standard recipe for it. 
         ENSURE OUTPUT IS IN RUSSIAN.
@@ -336,7 +349,7 @@ export const parseRecipe = async (input: string): Promise<Omit<Recipe, 'id' | 't
 // --- 6. AI Image Generation (gemini-2.5-flash-image) ---
 export const generateGroceryImage = async (prompt: string): Promise<string | null> => {
     try {
-        const response = await ai.models.generateContent({
+        const response = await (await getAI()).models.generateContent({
             model: 'gemini-2.5-flash-image',
             contents: {
                 parts: [
@@ -424,11 +437,11 @@ export const connectToLiveChef = (
     tools: assistantTools
   };
 
-  const sessionPromise = ai.live.connect({
+  const sessionPromise = getAI().then(ai => ai.live.connect({
     model: 'gemini-2.5-flash-native-audio-preview-09-2025',
     callbacks,
     config: liveConfig
-  });
+  }));
 
   return sessionPromise;
 };
@@ -457,7 +470,7 @@ export const categorizeBatch = async (itemNames: string[]): Promise<Record<strin
     };
 
     try {
-        const response = await ai.models.generateContent({
+        const response = await (await getAI()).models.generateContent({
             model: 'gemini-2.5-flash',
             contents: `Categorize these grocery items correctly. Items: ${uniqueNames.join(', ')}`,
             config: {
